@@ -1,0 +1,300 @@
+
+import streamlit as st
+
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from production_service import (
+    load_production_masters,
+    get_machine_standards,
+    get_reject_categories,
+    calculate_kpi
+)
+
+
+def show_production_entry(user):
+
+    st.title("Production Entry")
+    st.caption("PDP SOLO | Shift Production Reporting")
+
+    try:
+        masters = load_production_masters(user)
+
+    except Exception:
+        st.error("Unable to load production master data.")
+        return
+
+    st.warning(
+        "TEST MODE: Master data is still DRAFT. "
+        "Records will not be saved."
+    )
+
+    machines = {
+        str(row["machine_id"]).strip(): row
+        for row in masters["machines"]
+        if row.get("machine_id")
+    }
+
+    products = {
+        str(row["product_id"]).strip(): row
+        for row in masters["products"]
+        if row.get("product_id")
+    }
+
+    if not machines:
+        st.error("Machine master is empty.")
+        return
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        production_date = st.date_input(
+            "Production Date",
+            value=datetime.now(
+                ZoneInfo("Asia/Jakarta")
+            ).date()
+        )
+
+    with col2:
+        shift = st.selectbox("Shift", [1, 2, 3])
+
+    machine_id = st.selectbox(
+        "Machine",
+        list(machines.keys()),
+        format_func=lambda x: (
+            x + " | " +
+            str(machines[x].get("section_proposed", ""))
+        )
+    )
+
+    standards = get_machine_standards(
+        masters, machine_id
+    )
+
+    if not standards:
+        st.error("No standard found for this machine.")
+        return
+
+    standard_ids = [
+        str(row["standard_id"])
+        for row in standards
+    ]
+
+    if len(standard_ids) != len(set(standard_ids)):
+        st.error("Duplicate standard ID.")
+        return
+
+    standard_map = {
+        str(row["standard_id"]): row
+        for row in standards
+    }
+
+    standard_id = st.selectbox(
+        "Product / Standard",
+        standard_ids,
+        format_func=lambda x: (
+            str(products.get(
+                str(standard_map[x]["product_id"]),
+                {}
+            ).get("product_name", "Unknown product"))
+            + " | " + x
+        )
+    )
+
+    standard = standard_map[standard_id]
+
+    product_id = str(standard["product_id"])
+
+    if product_id not in products:
+        st.error("Product master not found.")
+        return
+
+    try:
+        cycle_time = float(standard["ho_ct_s"])
+        cavity = float(standard["ho_cavity"])
+
+    except (ValueError, TypeError, KeyError):
+        st.error("Invalid HO standard.")
+        return
+
+    st.subheader("HO Standard")
+
+    a, b, c = st.columns(3)
+
+    a.metric("Cycle Time", f"{cycle_time} s")
+    b.metric("Cavity", f"{cavity:g}")
+    c.metric(
+        "OEE Target",
+        str(standard.get("ho_oee_target", "N/A"))
+    )
+
+    st.divider()
+    st.subheader("Production Output")
+
+    segment_no = st.number_input(
+        "Segment Number",
+        min_value=1,
+        value=1,
+        step=1
+    )
+
+    a, b = st.columns(2)
+
+    with a:
+        available_min = st.number_input(
+            "Available Time (min)",
+            min_value=0.0,
+            value=480.0,
+            step=1.0
+        )
+
+    with b:
+        planned_min = st.number_input(
+            "Planned Production Time (min)",
+            min_value=0.0,
+            value=480.0,
+            step=1.0
+        )
+
+    good_output = st.number_input(
+        "Good Output (pcs)",
+        min_value=0,
+        value=0,
+        step=1,
+        key=f"good_{machine_id}_{standard_id}"
+    )
+
+    st.divider()
+    st.subheader("Reject Details")
+
+    reject_categories = get_reject_categories(
+        masters, machine_id
+    )
+
+    if not reject_categories:
+        st.error("No reject categories found.")
+        return
+
+    reject_records = []
+
+    for row in reject_categories:
+
+        reject_id = str(row["reject_id"])
+        reject_name = str(row["reject_name"])
+
+        quantity = st.number_input(
+            reject_name,
+            min_value=0,
+            value=0,
+            step=1,
+            key=f"reject_{machine_id}_{reject_id}"
+        )
+
+        if quantity > 0:
+            reject_records.append({
+                "reject_id": reject_id,
+                "quantity_pcs": quantity
+            })
+
+    reject_output = sum(
+        row["quantity_pcs"]
+        for row in reject_records
+    )
+
+    a, b = st.columns(2)
+
+    a.metric("Total Reject", f"{reject_output:,}")
+    b.metric(
+        "Total Output",
+        f"{good_output + reject_output:,}"
+    )
+
+    st.divider()
+    st.subheader("Production Losses")
+
+    downtime_min = st.number_input(
+        "Total Downtime (min)",
+        min_value=0.0,
+        value=0.0,
+        step=1.0
+    )
+
+    st.divider()
+    st.subheader("KPI Preview")
+
+    try:
+        kpi = calculate_kpi(
+            available_min=available_min,
+            planned_min=planned_min,
+            downtime_min=downtime_min,
+            good_output=good_output,
+            reject_output=reject_output,
+            cycle_time=cycle_time,
+            cavity=cavity
+        )
+
+    except ValueError as e:
+        st.error(str(e))
+        return
+
+    def pct(value):
+        if value is None:
+            return "N/A"
+        return f"{value:.2%}"
+
+    a, b, c, d = st.columns(4)
+
+    a.metric(
+        "Availability",
+        pct(kpi["availability"])
+    )
+
+    b.metric(
+        "Performance",
+        pct(kpi["performance"])
+    )
+
+    c.metric(
+        "Quality",
+        pct(kpi["quality"])
+    )
+
+    d.metric(
+        "OEE",
+        pct(kpi["oee"])
+    )
+
+    a, b, c, d = st.columns(4)
+
+    a.metric(
+        "Planned Capacity",
+        f'{kpi["planned_capacity"]:,.0f}'
+    )
+
+    b.metric(
+        "Reject Rate",
+        pct(kpi["reject_rate"])
+    )
+
+    c.metric(
+        "Downtime Rate",
+        pct(kpi["downtime_rate"])
+    )
+
+    d.metric(
+        "Utilization",
+        pct(kpi["utilization"])
+    )
+
+    for warning in kpi["warnings"]:
+        st.warning(warning)
+
+    st.button(
+        "Save Production Record",
+        disabled=True
+    )
+
+    st.info(
+        "Preview only. Database saving "
+        "will be enabled after validation."
+    )
