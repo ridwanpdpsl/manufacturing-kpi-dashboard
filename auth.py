@@ -31,8 +31,24 @@ def require_login():
     try:
         users = read_master_data("MASTER_USER")
 
-    except Exception:
-        st.error("Unable to access user database.")
+       except Exception as e:
+
+        response = getattr(e, "response", None)
+        status = getattr(response, "status_code", None)
+
+        print(
+            f"User database error: "
+            f"{type(e).__name__}, HTTP status: {status}"
+        )
+
+        if status == 429:
+            st.error(
+                "Database request limit reached. "
+                "Please wait 60 seconds and try again."
+            )
+        else:
+            st.error("Unable to access user database.")
+
         st.stop()
 
     matches = [
