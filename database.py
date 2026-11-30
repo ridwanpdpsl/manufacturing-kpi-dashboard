@@ -4,6 +4,9 @@ import streamlit as st
 import gspread
 
 from google.oauth2.service_account import Credentials
+from datetime import datetime
+from zoneinfo import ZoneInfo
+from uuid import uuid4
 
 
 SCOPES = [
@@ -56,10 +59,14 @@ def check_connection():
             "worksheets": worksheets
         }
 
+    except Exception:
+        return {
+            "connected": False,
+            "message": "Database connection failed."
+        }
+
+
 def save_test_record(machine_id, good_output, reject_output):
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
-    from uuid import uuid4
 
     worksheet = get_worksheet("TEST_CONNECTION")
 
@@ -78,7 +85,9 @@ def save_test_record(machine_id, good_output, reject_output):
     machines = read_master_data("MASTER_MACHINE")
 
     valid_ids = [
-        str(row["machine_id"]) for row in machines
+        str(row["machine_id"])
+        for row in machines
+        if row.get("machine_id")
     ]
 
     if machine_id not in valid_ids:
@@ -108,9 +117,3 @@ def save_test_record(machine_id, good_output, reject_output):
     )
 
     return test_id
-
-    except Exception:
-        return {
-            "connected": False,
-            "message": "Database connection failed."
-        }
