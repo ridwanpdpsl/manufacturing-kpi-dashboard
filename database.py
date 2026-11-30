@@ -40,7 +40,10 @@ def get_worksheet(sheet_name):
 @st.cache_data(ttl=30, show_spinner=False)
 def read_master_data(sheet_name):
     worksheet = get_worksheet(sheet_name)
-    return worksheet.get_all_records()
+
+    return worksheet.get_all_records(
+        value_render_option="UNFORMATTED_VALUE"
+    )
 
 
 def check_connection():
