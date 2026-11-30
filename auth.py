@@ -31,7 +31,7 @@ def require_login():
     try:
         users = read_master_data("MASTER_USER")
 
-       except Exception as e:
+    except Exception as e:
 
         response = getattr(e, "response", None)
         status = getattr(response, "status_code", None)
@@ -49,6 +49,12 @@ def require_login():
         else:
             st.error("Unable to access user database.")
 
+        if st.button("Retry connection"):
+            st.rerun()
+
+        if st.button("Logout"):
+            st.logout()
+
         st.stop()
 
     matches = [
@@ -57,7 +63,9 @@ def require_login():
     ]
 
     if len(matches) != 1:
-        st.error("Access Denied. User is not uniquely registered.")
+        st.error(
+            "Access Denied. User is not uniquely registered."
+        )
 
         if st.button("Logout"):
             st.logout()
