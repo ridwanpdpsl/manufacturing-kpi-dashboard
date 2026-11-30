@@ -1,17 +1,32 @@
 import streamlit as st
 import pandas as pd
 from connection_test import show_connection_test
+from auth import require_login, show_user_sidebar, has_role
 import plotly.express as px
 from data_processing import read_report, demo, RATES
 st.set_page_config(page_title='Manufacturing KPI Dashboard',page_icon='🏭',layout='wide')
+
+user = require_login()
+show_user_sidebar(user)
+
+menu_options = ["Production Dashboard"]
+
+if has_role(user, ["SUPER_ADMIN"]):
+    menu_options.append("Database Connection")
+
 page = st.sidebar.radio(
     "Navigation",
-    ["Production Dashboard", "Database Connection"]
+    menu_options
 )
 
 if page == "Database Connection":
+    if not has_role(user, ["SUPER_ADMIN"]):
+        st.error("Access denied.")
+        st.stop()
+
     show_connection_test()
     st.stop()
+
 st.title('Manufacturing KPI Dashboard')
 st.caption('Daily production performance | Excel-powered analytics')
 with st.sidebar:
