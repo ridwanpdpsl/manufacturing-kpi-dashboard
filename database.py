@@ -56,6 +56,59 @@ def check_connection():
             "worksheets": worksheets
         }
 
+def save_test_record(machine_id, good_output, reject_output):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from uuid import uuid4
+
+    worksheet = get_worksheet("TEST_CONNECTION")
+
+    expected_headers = [
+        "test_id",
+        "timestamp",
+        "machine_id",
+        "good_output",
+        "reject_output",
+        "status"
+    ]
+
+    if worksheet.row_values(1) != expected_headers:
+        raise ValueError("Invalid test sheet headers")
+
+    machines = read_master_data("MASTER_MACHINE")
+
+    valid_ids = [
+        str(row["machine_id"]) for row in machines
+    ]
+
+    if machine_id not in valid_ids:
+        raise ValueError("Invalid Machine ID")
+
+    if good_output < 0 or reject_output < 0:
+        raise ValueError("Output cannot be negative")
+
+    test_id = "TEST-" + uuid4().hex
+
+    timestamp = datetime.now(
+        ZoneInfo("Asia/Jakarta")
+    ).strftime("%Y-%m-%d %H:%M:%S")
+
+    record = [
+        test_id,
+        timestamp,
+        machine_id,
+        int(good_output),
+        int(reject_output),
+        "TEST"
+    ]
+
+    worksheet.append_row(
+        record,
+        value_input_option="RAW"
+    )
+
+    return test_id
+
     except Exception:
         return {
             "connected": False,
