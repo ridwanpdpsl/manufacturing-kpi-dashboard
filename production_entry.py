@@ -117,23 +117,26 @@ def show_production_entry(user):
         st.error("Invalid HO standard.")
         return
 
+    
     st.subheader("HO Standard")
 
     a, b, c = st.columns(3)
 
     a.metric("Cycle Time", f"{cycle_time} s")
     b.metric("Cavity", f"{cavity:g}")
+
     oee_target = standard.get("ho_oee_target")
 
-if isinstance(oee_target, (int, float)):
-    target_display = f"{oee_target:.2%}"
-else:
-    target_display = str(oee_target or "N/A")
+    if isinstance(oee_target, (int, float)):
+        target_display = f"{oee_target:.2%}"
+    else:
+        target_display = str(oee_target or "N/A")
 
-c.metric("OEE Target", target_display)
+    c.metric("OEE Target", target_display)
 
     st.divider()
     st.subheader("Production Output")
+
 
     segment_no = st.number_input(
         "Segment Number",
