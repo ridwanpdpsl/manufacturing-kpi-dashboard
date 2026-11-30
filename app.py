@@ -1,8 +1,17 @@
 import streamlit as st
 import pandas as pd
+from connection_test import show_connection_test
 import plotly.express as px
 from data_processing import read_report, demo, RATES
 st.set_page_config(page_title='Manufacturing KPI Dashboard',page_icon='🏭',layout='wide')
+page = st.sidebar.radio(
+    "Navigation",
+    ["Production Dashboard", "Database Connection"]
+)
+
+if page == "Database Connection":
+    show_connection_test()
+    st.stop()
 st.title('Manufacturing KPI Dashboard')
 st.caption('Daily production performance | Excel-powered analytics')
 with st.sidebar:
