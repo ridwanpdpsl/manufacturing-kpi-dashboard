@@ -140,6 +140,206 @@ def show_production_history(user):
         )
 
     # =====================================
+    # FILTER AND SEARCH
+    # =====================================
+
+    st.subheader("Filter & Search")
+
+    df["Date"] = pd.to_datetime(
+        df["Date"],
+        errors="coerce"
+    )
+
+    if df["Date"].isna().any():
+        st.error("Invalid production date detected.")
+        return
+
+    df["Date"] = df["Date"].dt.normalize()
+
+    min_date = df["Date"].min().date()
+    max_date = df["Date"].max().date()
+
+    machine_options = sorted(
+        df["Machine"].dropna().unique().tolist()
+    )
+
+    product_options = sorted(
+        df["Product"].dropna().unique().tolist()
+    )
+
+    shift_options = sorted(
+        df["Shift"].dropna().unique().tolist()
+    )
+
+    status_options = sorted(
+        df["Status"].dropna().unique().tolist()
+    )
+
+    if st.button("Reset Filters"):
+
+        for key in [
+            "ph_start_date",
+            "ph_end_date",
+            "ph_machine",
+            "ph_product",
+            "ph_shift",
+            "ph_status",
+            "ph_search"
+        ]:
+            st.session_state.pop(key, None)
+
+        st.rerun()
+
+    a, b = st.columns(2)
+
+    with a:
+
+        start_date = st.date_input(
+            "Start Date",
+            value=min_date,
+            key="ph_start_date"
+        )
+
+    with b:
+
+        end_date = st.date_input(
+            "End Date",
+            value=max_date,
+            key="ph_end_date"
+        )
+
+    if start_date > end_date:
+
+        st.error(
+            "Start date cannot exceed end date."
+        )
+
+        return
+
+    a, b = st.columns(2)
+
+    with a:
+
+        selected_machines = st.multiselect(
+            "Machine",
+            machine_options,
+            default=machine_options,
+            key="ph_machine"
+        )
+
+    with b:
+
+        selected_products = st.multiselect(
+            "Product",
+            product_options,
+            default=product_options,
+            key="ph_product"
+        )
+
+    a, b = st.columns(2)
+
+    with a:
+
+        selected_shifts = st.multiselect(
+            "Shift",
+            shift_options,
+            default=shift_options,
+            key="ph_shift"
+        )
+
+    with b:
+
+        selected_status = st.multiselect(
+            "Status",
+            status_options,
+            default=status_options,
+            key="ph_status"
+        )
+
+    search = st.text_input(
+        "Search Record",
+        placeholder=(
+            "Machine, product, standard or record ID"
+        ),
+        key="ph_search"
+    ).strip()
+
+    total_loaded = len(df)
+
+    df = df[
+        (df["Date"] >= pd.Timestamp(start_date))
+        & (df["Date"] <= pd.Timestamp(end_date))
+        & df["Machine"].isin(selected_machines)
+        & df["Product"].isin(selected_products)
+        & df["Shift"].isin(selected_shifts)
+        & df["Status"].isin(selected_status)
+    ].copy()
+
+    if search:
+
+        search_columns = [
+            "Record ID",
+            "Machine",
+            "Product",
+            "Standard"
+        ]
+
+        search_mask = pd.Series(
+            False,
+            index=df.index
+        )
+
+        for column in search_columns:
+
+            search_mask |= (
+                df[column]
+                .astype(str)
+                .str.contains(
+                    search,
+                    case=False,
+                    regex=False,
+                    na=False
+                )
+            )
+
+        df = df[search_mask].copy()
+
+    df = df.sort_values(
+        by="Date",
+        ascending=False
+    )
+
+    df["Date"] = df["Date"].dt.strftime(
+        "%Y-%m-%d"
+    )
+
+    st.caption(
+        f"Showing {len(df)} of "
+        f"{total_loaded} production records."
+    )
+
+    if df.empty:
+
+        st.warning(
+            "No records match the selected filters."
+        )
+
+        return
+
+    filtered_ids = set(
+        df["Record ID"].astype(str)
+    )
+
+    history = [
+        item for item in history
+        if str(
+            item["production"]["record_id"]
+        ) in filtered_ids
+    ]
+
+    st.divider()
+  
+    # =====================================
     # SUMMARY
     # =====================================
 
