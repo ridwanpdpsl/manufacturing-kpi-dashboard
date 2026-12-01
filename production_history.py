@@ -13,6 +13,7 @@ from collections import defaultdict
 from database import read_master_data
 from auth import has_role
 from production_validation import validate_record, number
+from production_correction import show_production_correction
 
 
 def fmt_number(value):
@@ -275,8 +276,10 @@ def show_production_history(user):
         return
 
     st.info(
-        "READ ONLY MODE: Production records "
-        "cannot be edited from this page."
+        "CORRECTION PREVIEW MODE: "
+        "SUPER_ADMIN can prepare corrections "
+        "for TEST records. "
+        "Database saving is currently disabled."
     )
 
     show_integrity_monitor(history)
@@ -941,6 +944,8 @@ def show_production_history(user):
 
     show_category_details(user, selected)
 
+    show_production_correction(user, selected)
+    
     # =====================================
     # AUDIT INFORMATION
     # =====================================
