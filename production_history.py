@@ -1,9 +1,12 @@
 
 import streamlit as st
 import pandas as pd
+import math
+import plotly.express as px
 
 from production_history_service import (
-    load_production_history
+    load_production_history,
+    load_category_maps
 )
 
 from database import read_master_data
@@ -35,6 +38,91 @@ def fmt_minutes(value):
 
     except (ValueError, TypeError):
         return "N/A"
+
+
+def show_category_details(user, selected):
+    st.divider()
+    try:
+        reject_names, loss_names = load_category_maps(user)
+    except Exception:
+        reject_names, loss_names = {}, {}
+        st.warning('Category masters unavailable. Showing transaction IDs.')
+    missing = set()
+
+    def label(ident, names):
+        if ident not in names:
+            missing.add(ident or '(blank ID)')
+        return names.get(ident, ident or 'Unknown ID')
+
+    def numeric_table(rows, columns, value_column):
+        table = pd.DataFrame(rows, columns=columns)
+        table[value_column] = pd.to_numeric(table[value_column], errors='coerce')
+        return table
+
+    def valid_values(table, column):
+        return bool(table[column].map(lambda v: pd.notna(v) and math.isfinite(v) and v >= 0).all())
+
+    st.subheader('Reject Details')
+    rejects = []
+    for row in selected['rejects']:
+        ident = str(row.get('reject_id') or '').strip()
+        rejects.append([ident, label(ident, reject_names), row.get('quantity_pcs'), row.get('notes', '')])
+    r = numeric_table(rejects, ['Reject ID', 'Category', 'Quantity (pcs)', 'Notes'], 'Quantity (pcs)')
+    if r.empty:
+        st.info('No reject details recorded.')
+    else:
+        st.dataframe(r, hide_index=True, use_container_width=True)
+        if valid_values(r, 'Quantity (pcs)'):
+            total = r['Quantity (pcs)'].sum()
+            st.metric('Total Reject', fmt_number(total))
+            if total > 0:
+                chart = r.groupby(['Reject ID', 'Category'], as_index=False)['Quantity (pcs)'].sum()
+                chart['Label'] = chart['Reject ID'] + ' | ' + chart['Category']
+                st.plotly_chart(px.bar(chart, x='Quantity (pcs)', y='Label', orientation='h', title='Reject Distribution'), use_container_width=True)
+        else:
+            st.warning('Invalid reject quantity. Chart and total omitted.')
+
+    st.divider()
+    st.subheader('Production Losses Details')
+    losses = []
+    for row in selected['losses']:
+        ident = str(row.get('ho_loss_id') or '').strip()
+        losses.append([ident, str(row.get('sbl_loss_id') or ''), label(ident, loss_names), str(row.get('loss_kind') or '').strip().upper(), row.get('duration_min'), row.get('notes', '')])
+    l = numeric_table(losses, ['HO Loss ID', 'SBL Loss ID', 'Category', 'Loss Kind', 'Duration (min)', 'Notes'], 'Duration (min)')
+    for kind in ['PLANNED', 'UNPLANNED']:
+        st.markdown('**' + kind.title() + ' Losses**')
+        part = l[l['Loss Kind'] == kind]
+        if part.empty:
+            st.info('No details recorded for this loss type.')
+        else:
+            st.dataframe(part, hide_index=True, use_container_width=True)
+            if valid_values(part, 'Duration (min)'):
+                st.metric('Total ' + kind.title() + ' Losses', fmt_minutes(part['Duration (min)'].sum()))
+            else:
+                st.warning('Invalid duration. Total omitted.')
+    other = l[~l['Loss Kind'].isin(['PLANNED', 'UNPLANNED'])]
+    if not other.empty:
+        st.warning('Unrecognized loss type.')
+        st.dataframe(other, hide_index=True)
+    if missing:
+        st.warning('Missing or ambiguous master category IDs: ' + ', '.join(sorted(missing)))
+    st.caption('Category names are from current masters; historical KPI and time values remain from the original audit snapshot.')
+
+    st.subheader('Production Time Distribution')
+    t = selected['time_summary']
+    try:
+        available = float(t['available_min'])
+        values = [float(t[k]) for k in ['running_min', 'planned_losses', 'unplanned_losses']]
+        if not all(math.isfinite(v) and v >= 0 for v in [available] + values) or available <= 0 or not math.isclose(sum(values), available, abs_tol=0.01):
+            raise ValueError('Invalid time balance')
+    except (KeyError, TypeError, ValueError):
+        st.warning('Historical time distribution unavailable or inconsistent.')
+        return
+    chart = pd.DataFrame({'Time Category': ['Running Time', 'Planned Losses', 'Unplanned Losses'], 'Minutes': values})
+    fig = px.pie(chart, names='Time Category', values='Minutes', hole=0.45, color='Time Category', color_discrete_map={'Running Time': '#16a34a', 'Planned Losses': '#eab308', 'Unplanned Losses': '#dc2626'})
+    fig.update_traces(textinfo='percent+label')
+    st.plotly_chart(fig, use_container_width=True)
+    st.caption('Total available time: ' + fmt_minutes(available))
 
 
 def show_production_history(user):
@@ -733,6 +821,8 @@ def show_production_history(user):
         "Historical KPI values are taken "
         "from the original audit snapshot."
     )
+
+    show_category_details(user, selected)
 
     # =====================================
     # AUDIT INFORMATION
