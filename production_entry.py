@@ -30,6 +30,10 @@ def show_production_entry(user):
         "Records will not be saved."
     )
 
+    # =====================================
+    # MASTER DATA
+    # =====================================
+
     machines = {
         str(row["machine_id"]).strip(): row
         for row in masters["machines"]
@@ -118,7 +122,10 @@ def show_production_entry(user):
         st.error("Invalid HO standard.")
         return
 
-    
+    # =====================================
+    # HO STANDARD
+    # =====================================
+
     st.subheader("HO Standard")
 
     a, b, c = st.columns(3)
@@ -135,9 +142,12 @@ def show_production_entry(user):
 
     c.metric("OEE Target", target_display)
 
+    # =====================================
+    # PRODUCTION OUTPUT
+    # =====================================
+
     st.divider()
     st.subheader("Production Output")
-
 
     segment_no = st.number_input(
         "Segment Number",
@@ -146,11 +156,17 @@ def show_production_entry(user):
         step=1
     )
 
-       available_min = st.number_input(
+    entry_key = (
+        f"{production_date}_{shift}_"
+        f"{machine_id}_{standard_id}_{segment_no}"
+    )
+
+    available_min = st.number_input(
         "Available Time (min)",
         min_value=0.0,
         value=480.0,
-        step=1.0
+        step=1.0,
+        key=f"available_{entry_key}"
     )
 
     good_output = st.number_input(
@@ -158,8 +174,12 @@ def show_production_entry(user):
         min_value=0,
         value=0,
         step=1,
-        key=f"good_{machine_id}_{standard_id}"
+        key=f"good_{entry_key}"
     )
+
+    # =====================================
+    # DYNAMIC REJECT DETAILS
+    # =====================================
 
     st.divider()
     st.subheader("Reject Details")
@@ -172,19 +192,28 @@ def show_production_entry(user):
         st.error("No reject categories found.")
         return
 
+    reject_ids = [
+        str(row["reject_id"]).strip()
+        for row in reject_categories
+    ]
+
+    if len(reject_ids) != len(set(reject_ids)):
+        st.error("Duplicate reject ID in MASTER_REJECT.")
+        return
+
     reject_records = []
 
     for row in reject_categories:
 
-        reject_id = str(row["reject_id"])
-        reject_name = str(row["reject_name"])
+        reject_id = str(row["reject_id"]).strip()
+        reject_name = str(row["reject_name"]).strip()
 
         quantity = st.number_input(
             reject_name,
             min_value=0,
             value=0,
             step=1,
-            key=f"reject_{machine_id}_{reject_id}"
+            key=f"reject_{entry_key}_{reject_id}"
         )
 
         if quantity > 0:
@@ -201,11 +230,15 @@ def show_production_entry(user):
     a, b = st.columns(2)
 
     a.metric("Total Reject", f"{reject_output:,}")
+
     b.metric(
         "Total Output",
         f"{good_output + reject_output:,}"
     )
 
+    # =====================================
+    # DYNAMIC PRODUCTION LOSSES
+    # =====================================
 
     st.divider()
     st.subheader("Production Losses")
@@ -232,11 +265,6 @@ def show_production_entry(user):
         return
 
     loss_records = []
-
-    entry_key = (
-        f"{production_date}_{shift}_"
-        f"{machine_id}_{standard_id}_{segment_no}"
-    )
 
     # =====================================
     # PLANNED LOSSES
@@ -364,6 +392,9 @@ def show_production_entry(user):
         f"{running_min:,.2f} min"
     )
 
+    # =====================================
+    # KPI CALCULATION
+    # =====================================
 
     st.divider()
     st.subheader("KPI Preview")
@@ -434,6 +465,10 @@ def show_production_entry(user):
 
     for warning in kpi["warnings"]:
         st.warning(warning)
+
+    # =====================================
+    # SAVE RECORD - DISABLED IN TEST MODE
+    # =====================================
 
     st.button(
         "Save Production Record",
