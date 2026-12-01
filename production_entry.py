@@ -9,7 +9,8 @@ from production_service import (
     get_machine_standards,
     get_reject_categories,
     get_loss_categories,
-    calculate_kpi
+    calculate_kpi,
+    save_production_record
 )
 
 
@@ -27,7 +28,7 @@ def show_production_entry(user):
 
     st.warning(
         "TEST MODE: Master data is still DRAFT. "
-        "Records will not be saved."
+        "Saved records will have TEST status."
     )
 
     # =====================================
@@ -467,15 +468,56 @@ def show_production_entry(user):
         st.warning(warning)
 
     # =====================================
-    # SAVE RECORD - DISABLED IN TEST MODE
+    # SAVE RECORD - TEST MODE
     # =====================================
 
-    st.button(
-        "Save Production Record",
-        disabled=True
+    st.divider()
+    st.subheader("Save Production Record")
+
+    saved_key = f"saved_{entry_key}"
+    if saved_key in st.session_state:
+        st.success("Record already saved in this session.")
+        st.write("Record ID:", st.session_state[saved_key])
+        return
+
+    confirmed = st.checkbox(
+        "I confirm that the production data is correct.",
+        key=f"confirm_{entry_key}"
     )
 
-    st.info(
-        "Preview only. Database saving "
-        "will be enabled after validation."
-    )
+    if st.button(
+        "Save Production Record",
+        type="primary",
+        disabled=not confirmed or available_min <= 0,
+        key=f"save_{entry_key}"
+    ):
+        try:
+            with st.spinner("Saving production record..."):
+                result = save_production_record(
+                    user=user,
+                    production_date=production_date,
+                    shift=shift,
+                    machine_id=machine_id,
+                    product_id=product_id,
+                    standard_id=standard_id,
+                    segment_no=segment_no,
+                    available_min=available_min,
+                    good_output=good_output,
+                    reject_records=reject_records,
+                    loss_records=loss_records
+                )
+            record_id = (
+                result.get("record_id")
+                if isinstance(result, dict) else result
+            )
+            if not record_id:
+                st.warning("No Record ID returned. Check database before retrying.")
+                return
+            st.session_state[saved_key] = str(record_id)
+            st.rerun()
+        except (ValueError, PermissionError) as e:
+            st.error(str(e))
+        except Exception:
+            st.error("Save could not be confirmed. Check the database before retrying.")
+
+    st.info("TEST mode: verify the saved record in Google Sheets.")
