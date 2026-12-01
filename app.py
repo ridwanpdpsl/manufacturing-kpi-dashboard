@@ -5,6 +5,7 @@ import plotly.express as px
 
 from connection_test import show_connection_test
 from production_entry import show_production_entry
+from production_history import show_production_history
 from auth import require_login, show_user_sidebar, has_role
 
 from data_processing import (
@@ -38,8 +39,8 @@ show_user_sidebar(user)
 menu_options = ["Production Dashboard"]
 
 if has_role(user, ["SUPER_ADMIN"]):
-
     menu_options.append("Production Entry")
+    menu_options.append("Production History")
     menu_options.append("Database Connection")
 
 
@@ -56,6 +57,16 @@ if page == "Database Connection":
         st.stop()
 
     show_connection_test(user) if False else show_connection_test()
+    st.stop()
+
+
+if page == "Production History":
+
+    if not has_role(user, ["SUPER_ADMIN"]):
+        st.error("Access denied.")
+        st.stop()
+
+    show_production_history(user)
     st.stop()
 
 
