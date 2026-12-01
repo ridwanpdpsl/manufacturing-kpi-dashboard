@@ -208,3 +208,14 @@ def calculate_production_time(
         "planned_losses": total_planned,
         "unplanned_losses": total_unplanned
     }
+
+def get_loss_categories(masters, time_class):
+
+    return [
+        row for row in masters["losses"]
+        if str(row.get("source_system", "")).strip().upper() == "HO"
+        and str(row.get("ho_time_class", "")).strip().upper() == time_class.upper()
+        and str(row.get("status", "")).strip().upper() in ("ACTIVE", "DRAFT")
+        and str(row.get("loss_id", "")).strip()
+        and str(row.get("ho_category", "")).strip()
+    ]
