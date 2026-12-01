@@ -8,6 +8,7 @@ from production_service import (
     load_production_masters,
     get_machine_standards,
     get_reject_categories,
+    get_loss_categories,
     calculate_kpi
 )
 
@@ -145,23 +146,12 @@ def show_production_entry(user):
         step=1
     )
 
-    a, b = st.columns(2)
-
-    with a:
-        available_min = st.number_input(
-            "Available Time (min)",
-            min_value=0.0,
-            value=480.0,
-            step=1.0
-        )
-
-    with b:
-        planned_min = st.number_input(
-            "Planned Production Time (min)",
-            min_value=0.0,
-            value=480.0,
-            step=1.0
-        )
+       available_min = st.number_input(
+        "Available Time (min)",
+        min_value=0.0,
+        value=480.0,
+        step=1.0
+    )
 
     good_output = st.number_input(
         "Good Output (pcs)",
@@ -216,15 +206,164 @@ def show_production_entry(user):
         f"{good_output + reject_output:,}"
     )
 
+
     st.divider()
     st.subheader("Production Losses")
 
-    downtime_min = st.number_input(
-        "Total Downtime (min)",
-        min_value=0.0,
-        value=0.0,
-        step=1.0
+    planned_categories = get_loss_categories(
+        masters, "PLANNED"
     )
+
+    unplanned_categories = get_loss_categories(
+        masters, "UNPLANNED"
+    )
+
+    if not planned_categories or not unplanned_categories:
+        st.error("HO loss categories are incomplete.")
+        return
+
+    all_loss_ids = [
+        str(row["loss_id"]).strip()
+        for row in planned_categories + unplanned_categories
+    ]
+
+    if len(all_loss_ids) != len(set(all_loss_ids)):
+        st.error("Duplicate loss ID in MASTER_LOSSES.")
+        return
+
+    loss_records = []
+
+    entry_key = (
+        f"{production_date}_{shift}_"
+        f"{machine_id}_{standard_id}_{segment_no}"
+    )
+
+    # =====================================
+    # PLANNED LOSSES
+    # =====================================
+
+    st.markdown("### Planned Losses")
+
+    planned_loss_min = 0.0
+
+    for row in planned_categories:
+
+        loss_id = str(row["loss_id"]).strip()
+        loss_name = str(row["ho_category"]).strip()
+
+        duration = st.number_input(
+            f"{loss_name} (min)",
+            min_value=0.0,
+            value=0.0,
+            step=1.0,
+            key=f"planned_{entry_key}_{loss_id}"
+        )
+
+        planned_loss_min += duration
+
+        if duration > 0:
+            loss_records.append({
+                "ho_loss_id": loss_id,
+                "sbl_loss_id": "",
+                "duration_min": duration,
+                "loss_kind": "PLANNED",
+                "notes": ""
+            })
+
+    st.metric(
+        "Total Planned Losses",
+        f"{planned_loss_min:,.2f} min"
+    )
+
+    # =====================================
+    # UNPLANNED LOSSES
+    # =====================================
+
+    st.markdown("### Unplanned Losses")
+
+    downtime_min = 0.0
+
+    for row in unplanned_categories:
+
+        loss_id = str(row["loss_id"]).strip()
+        loss_name = str(row["ho_category"]).strip()
+
+        duration = st.number_input(
+            f"{loss_name} (min)",
+            min_value=0.0,
+            value=0.0,
+            step=1.0,
+            key=f"unplanned_{entry_key}_{loss_id}"
+        )
+
+        downtime_min += duration
+
+        if duration > 0:
+            loss_records.append({
+                "ho_loss_id": loss_id,
+                "sbl_loss_id": "",
+                "duration_min": duration,
+                "loss_kind": "UNPLANNED",
+                "notes": ""
+            })
+
+    st.metric(
+        "Total Unplanned Losses",
+        f"{downtime_min:,.2f} min"
+    )
+
+    # =====================================
+    # TIME CALCULATION
+    # =====================================
+
+    planned_min = available_min - planned_loss_min
+
+    running_min = planned_min - downtime_min
+
+    if planned_min < 0:
+        st.error(
+            "Planned losses exceed available time."
+        )
+        return
+
+    if running_min < 0:
+        st.error(
+            "Unplanned losses exceed planned production time."
+        )
+        return
+
+    st.divider()
+    st.subheader("Production Time Summary")
+
+    a, b = st.columns(2)
+
+    a.metric(
+        "Available Time",
+        f"{available_min:,.2f} min"
+    )
+
+    b.metric(
+        "Planned Losses",
+        f"{planned_loss_min:,.2f} min"
+    )
+
+    a, b = st.columns(2)
+
+    a.metric(
+        "Planned Production Time",
+        f"{planned_min:,.2f} min"
+    )
+
+    b.metric(
+        "Unplanned Losses",
+        f"{downtime_min:,.2f} min"
+    )
+
+    st.metric(
+        "Running Time",
+        f"{running_min:,.2f} min"
+    )
+
 
     st.divider()
     st.subheader("KPI Preview")
