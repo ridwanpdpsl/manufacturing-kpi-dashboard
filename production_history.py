@@ -9,8 +9,10 @@ from production_history_service import (
     load_category_maps
 )
 
+from collections import defaultdict
 from database import read_master_data
 from auth import has_role
+from production_validation import validate_record, number
 
 
 def fmt_number(value):
@@ -125,6 +127,120 @@ def show_category_details(user, selected):
     st.caption('Total available time: ' + fmt_minutes(available))
 
 
+def safe_reject_total(rows):
+    try:
+        return sum(number(row['quantity_pcs']) for row in rows)
+    except (KeyError, ValueError, TypeError, OverflowError):
+        return None
+
+
+def show_validation(selected):
+    st.divider()
+    st.subheader("Historical KPI Validation")
+    result = validate_record(selected)
+    status = result['status']
+    if status == 'VALID':
+        st.success('VALID: All historical checks passed.')
+    elif status == 'WARNING':
+        st.warning('WARNING: Creation snapshot unavailable.')
+    else:
+        st.error('INVALID: Historical checks failed.')
+    checks = result['checks']
+    st.metric('Matched Checks', f"{sum(c['Check'] == 'PASS' for c in checks)}/{len(checks)}")
+    table = pd.DataFrame(checks)
+    for col in ['Historical', 'Current / Recalculated']:
+        if col in table:
+            table[col] = table[col].map(lambda v: 'N/A' if v is None else str(v))
+    st.dataframe(table, hide_index=True, use_container_width=True)
+    st.caption('Read-only comparison against the creation audit. Refresh Data to reload database values.')
+
+
+def show_integrity_monitor(history):
+    st.divider()
+    st.subheader("Production Data Integrity")
+    st.caption("Read-only scan of all loaded production records, including TEST records.")
+
+    if not st.checkbox("Run integrity scan", key="ph_integrity_scan"):
+        st.info("Enable the scan to validate all loaded records.")
+        return
+
+    counts = defaultdict(int)
+    for item in history:
+        counts[str(item["production"].get("record_id", "")).strip()] += 1
+
+    rows = []
+    for item in history:
+        production = item["production"]
+        record_id = str(production.get("record_id", "")).strip()
+        passed = total = 0
+        reason = ""
+        try:
+            result = validate_record(item)
+            checks = result["checks"]
+            total = len(checks)
+            passed = sum(c["Check"] == "PASS" for c in checks)
+            raw_status = result["status"]
+            if raw_status == "VALID" and total > 0 and passed == total:
+                status = "VALID"
+            elif raw_status == "INVALID" or (raw_status == "VALID" and total > 0):
+                status = "INVALID"
+                reason = "; ".join(str(c.get("Parameter", "Unknown check")) for c in checks if c["Check"] != "PASS")
+            else:
+                status = "UNVERIFIED"
+                reason = "Snapshot unavailable or validation incomplete."
+        except Exception:
+            status = "UNVERIFIED"
+            reason = "Validation could not be completed."
+        if not record_id or counts[record_id] > 1:
+            status = "INVALID"
+            reason = "Missing or duplicate record ID. " + reason
+        rows.append({
+            "Record ID": record_id,
+            "Date": str(production.get("production_date", "")),
+            "Machine": str(production.get("machine_id", "")),
+            "Shift": str(production.get("shift", "")),
+            "Status": str(production.get("status", "")),
+            "Checks": f"{passed}/{total}",
+            "Integrity": status,
+            "Details": reason
+        })
+
+    report = pd.DataFrame(rows)
+    total = len(report)
+    valid = int((report["Integrity"] == "VALID").sum())
+    invalid = int((report["Integrity"] == "INVALID").sum())
+    unverified = total - valid - invalid
+    rate = valid / total if total else 0.0
+    a, b, c, d, e = st.columns(5)
+    a.metric("Total Records", total)
+    b.metric("Valid Records", valid)
+    c.metric("Invalid Records", invalid)
+    d.metric("Unverified Records", unverified)
+    e.metric("Integrity Rate", fmt_pct(rate))
+    st.progress(rate)
+    if invalid:
+        st.error("Integrity issues detected.")
+    elif unverified:
+        st.warning("Some records could not be verified.")
+    else:
+        st.success("All loaded records passed validation.")
+    selected = st.multiselect(
+        "Integrity Status", ["VALID", "INVALID", "UNVERIFIED"],
+        default=["VALID", "INVALID", "UNVERIFIED"],
+        key="ph_integrity_status"
+    )
+    visible = report[report["Integrity"].isin(selected)]
+    st.dataframe(visible, hide_index=True, use_container_width=True)
+    st.download_button(
+        "Download Integrity Report (All Records)",
+        data=report.to_csv(index=False).encode("utf-8-sig"),
+        file_name="production_integrity_report.csv", mime="text/csv",
+        key="ph_integrity_download"
+    )
+    st.caption("Integrity Rate = valid records / all loaded records. Refresh Data to reload the database. This scan does not modify records.")
+    st.divider()
+
+
 def show_production_history(user):
 
     if not has_role(user, ["SUPER_ADMIN"]):
@@ -163,6 +279,8 @@ def show_production_history(user):
         "cannot be edited from this page."
     )
 
+    show_integrity_monitor(history)
+
     # =====================================
     # BUILD PRODUCTION TABLE
     # =====================================
@@ -194,10 +312,7 @@ def show_production_history(user):
                 "good_output_pcs"
             ),
 
-            "Reject": sum(
-                float(row["quantity_pcs"])
-                for row in item["rejects"]
-            ),
+            "Reject": safe_reject_total(item["rejects"]),
 
             "Total Output": kpi.get(
                 "total_output"
@@ -821,6 +936,8 @@ def show_production_history(user):
         "Historical KPI values are taken "
         "from the original audit snapshot."
     )
+
+    show_validation(selected)
 
     show_category_details(user, selected)
 
