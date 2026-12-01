@@ -372,8 +372,8 @@ def show_production_history(user):
     )
 
     st.caption(
-        "Summary includes all loaded statuses, "
-        "including TEST records."
+        "Summary is based on filtered records. "
+        "TEST records are included when selected."
     )
 
     st.divider()
