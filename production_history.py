@@ -11,7 +11,6 @@ from production_history_service import (
 
 from database import read_master_data
 from auth import has_role
-from production_validation import validate_record, number
 
 
 def fmt_number(value):
@@ -126,34 +125,6 @@ def show_category_details(user, selected):
     st.caption('Total available time: ' + fmt_minutes(available))
 
 
-def safe_reject_total(rows):
-    try:
-        return sum(number(row['quantity_pcs']) for row in rows)
-    except (KeyError, ValueError, TypeError, OverflowError):
-        return None
-
-
-def show_validation(selected):
-    st.divider()
-    st.subheader("Historical KPI Validation")
-    result = validate_record(selected)
-    status = result['status']
-    if status == 'VALID':
-        st.success('VALID: All historical checks passed.')
-    elif status == 'WARNING':
-        st.warning('WARNING: Creation snapshot unavailable.')
-    else:
-        st.error('INVALID: Historical checks failed.')
-    checks = result['checks']
-    st.metric('Matched Checks', f"{sum(c['Check'] == 'PASS' for c in checks)}/{len(checks)}")
-    table = pd.DataFrame(checks)
-    for col in ['Historical', 'Current / Recalculated']:
-        if col in table:
-            table[col] = table[col].map(lambda v: 'N/A' if v is None else str(v))
-    st.dataframe(table, hide_index=True, use_container_width=True)
-    st.caption('Read-only comparison against the creation audit. Refresh Data to reload database values.')
-
-
 def show_production_history(user):
 
     if not has_role(user, ["SUPER_ADMIN"]):
@@ -223,7 +194,10 @@ def show_production_history(user):
                 "good_output_pcs"
             ),
 
-            "Reject": safe_reject_total(item["rejects"]),
+            "Reject": sum(
+                float(row["quantity_pcs"])
+                for row in item["rejects"]
+            ),
 
             "Total Output": kpi.get(
                 "total_output"
@@ -847,8 +821,6 @@ def show_production_history(user):
         "Historical KPI values are taken "
         "from the original audit snapshot."
     )
-
-    show_validation(selected)
 
     show_category_details(user, selected)
 
