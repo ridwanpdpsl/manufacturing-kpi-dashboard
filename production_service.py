@@ -150,3 +150,61 @@ def calculate_kpi(
         "utilization": utilization,
         "warnings": warnings
     }
+
+
+def get_loss_categories(masters, time_class):
+    categories = []
+
+    for row in masters["losses"]:
+        source = str(
+            row.get("source_system", "")
+        ).strip().upper()
+
+        loss_class = str(
+            row.get("ho_time_class", "")
+        ).strip().upper()
+
+        status = str(
+            row.get("status", "")
+        ).strip().upper()
+
+        if (
+            source == "HO"
+            and loss_class == time_class.upper()
+            and status in ["DRAFT", "ACTIVE"]
+            and row.get("loss_id")
+            and row.get("ho_category")
+        ):
+            categories.append(row)
+
+    return categories
+
+
+def calculate_production_time(
+    available_min,
+    planned_losses,
+    unplanned_losses
+):
+    total_planned = sum(planned_losses)
+    total_unplanned = sum(unplanned_losses)
+
+    planned_min = available_min - total_planned
+    running_min = planned_min - total_unplanned
+
+    if planned_min < 0:
+        raise ValueError(
+            "Planned losses exceed available time."
+        )
+
+    if running_min < 0:
+        raise ValueError(
+            "Unplanned losses exceed planned time."
+        )
+
+    return {
+        "available_min": available_min,
+        "planned_min": planned_min,
+        "running_min": running_min,
+        "planned_losses": total_planned,
+        "unplanned_losses": total_unplanned
+    }
