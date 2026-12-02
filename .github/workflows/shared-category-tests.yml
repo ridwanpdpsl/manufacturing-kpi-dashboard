@@ -1,0 +1,43 @@
+
+name: Shared Category Validation Tests
+
+on:
+  workflow_dispatch:
+
+  push:
+    paths:
+      - 'shared_category_service.py'
+      - 'test_shared_category_service.py'
+      - 'production_service.py'
+      - '.github/workflows/shared-category-tests.yml'
+
+  pull_request:
+    paths:
+      - 'shared_category_service.py'
+      - 'test_shared_category_service.py'
+      - 'production_service.py'
+      - '.github/workflows/shared-category-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  shared-category-validation:
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 5
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run shared category unit tests
+        run: |
+          python -m unittest -v test_shared_category_service
