@@ -14,6 +14,11 @@ from database import (
 
 from auth import has_role
 
+from shared_category_service import (
+    get_machine_reject_categories,
+    get_global_loss_categories
+)
+
 
 # ==========================================
 # ACCESS CONTROL
@@ -38,7 +43,44 @@ def is_valid_status(row):
     return status in ("ACTIVE", "DRAFT")
 
 
+
 def load_production_masters(user, fresh=False):
+
+    require_production_access(user)
+
+    sheet_names = {
+        "machines": "MASTER_MACHINE",
+        "machine_groups": "MASTER_MACHINE_GROUP",
+        "products": "MASTER_PRODUCT",
+        "standards": "MASTER_STANDARD",
+        "rejects": "MASTER_REJECT",
+        "reject_groups": "MASTER_REJECT_GROUP",
+        "losses": "MASTER_LOSSES"
+    }
+
+    masters = {}
+
+    for key, sheet_name in sheet_names.items():
+
+        if fresh:
+
+            rows = get_worksheet(
+                sheet_name
+            ).get_all_records(
+                value_render_option="UNFORMATTED_VALUE"
+            )
+
+        else:
+
+            rows = read_master_data(sheet_name)
+
+        masters[key] = [
+            row for row in rows
+            if is_valid_status(row)
+        ]
+
+    return masters
+
 
     require_production_access(user)
 
@@ -84,41 +126,22 @@ def get_machine_standards(masters, machine_id):
     ]
 
 
+
 def get_reject_categories(masters, machine_id):
 
-    return [
-        row for row in masters["rejects"]
-        if str(row.get("machine_id", "")).strip()
-        == str(machine_id).strip()
-        and is_valid_status(row)
-        and str(row.get("reject_id", "")).strip()
-        and str(row.get("reject_name", "")).strip()
-    ]
+    return get_machine_reject_categories(
+        masters,
+        machine_id
+    )
+
 
 
 def get_loss_categories(masters, time_class):
 
-    return [
-        row for row in masters["losses"]
-
-        if str(
-            row.get("source_system", "")
-        ).strip().upper() == "HO"
-
-        and str(
-            row.get("ho_time_class", "")
-        ).strip().upper() == time_class.upper()
-
-        and is_valid_status(row)
-
-        and str(
-            row.get("loss_id", "")
-        ).strip()
-
-        and str(
-            row.get("ho_category", "")
-        ).strip()
-    ]
+    return get_global_loss_categories(
+        masters,
+        time_class
+    )
 
 
 # ==========================================
