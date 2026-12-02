@@ -9,8 +9,10 @@ from correction_service import (
     prepare_production_correction
 )
 
-from production_history_service import (
-    load_category_maps
+from production_service import (
+    load_production_masters,
+    get_reject_categories,
+    get_loss_categories
 )
 
 
@@ -208,6 +210,69 @@ def show_correction_preview(preview):
 # MAIN CORRECTION INTERFACE
 # ==========================================
 
+def category_options(rows, id_field, name_field):
+    options = {}
+    seen = set()
+    for row in rows:
+        ident = str(row.get(id_field) or "").strip()
+        name = str(row.get(name_field) or "").strip()
+        if not ident or not name or ident in seen:
+            raise ValueError("Invalid or duplicate master category ID.")
+        seen.add(ident)
+        options[f"{ident} - {name}"] = ident
+    if not options:
+        raise ValueError("No eligible master categories found.")
+    return options
+
+
+def category_frame(rows, options, id_field, amount_field):
+    labels = {ident: label for label, ident in options.items()}
+    data = []
+    for row in rows:
+        ident = str(row.get(id_field) or "").strip()
+        if ident not in labels:
+            raise ValueError(f"Historical category {ident} is no longer eligible. Correction blocked.")
+        data.append({"category": labels[ident], amount_field: row[amount_field],
+                     "notes": str(row.get("notes") or "")})
+    return pd.DataFrame(data, columns=["category", amount_field, "notes"]).astype({
+        "category": "string", amount_field: "Int64" if amount_field == "quantity_pcs" else "float64",
+        "notes": "string"})
+
+
+def category_editor(frame, options, amount_field, key):
+    integer = amount_field == "quantity_pcs"
+    return st.data_editor(
+        frame, num_rows="dynamic", hide_index=True, use_container_width=True,
+        column_config={
+            "category": st.column_config.SelectboxColumn(
+                "Category", options=list(options), required=True, width="large"),
+            amount_field: st.column_config.NumberColumn(
+                "Quantity (pcs)" if integer else "Duration (min)",
+                min_value=0 if integer else 0.0, step=1 if integer else 0.5,
+                required=True),
+            "notes": st.column_config.TextColumn("Notes")}, key=key)
+
+
+def normalize_categories(frame, options, id_field, amount_field, loss_kind=None):
+    records = []
+    seen = set()
+    for row in frame.astype(object).where(pd.notna(frame), None).to_dict("records"):
+        label = row.get("category")
+        if label not in options:
+            raise ValueError("Select a valid category for every row.")
+        ident = options[label]
+        if ident in seen:
+            raise ValueError(f"Duplicate category: {ident}")
+        seen.add(ident)
+        if row.get(amount_field) is None:
+            raise ValueError(f"Missing quantity or duration for {ident}.")
+        record = {id_field: ident, amount_field: row[amount_field], "notes": row.get("notes") or ""}
+        if loss_kind is not None:
+            record["loss_kind"] = loss_kind
+        records.append(record)
+    return records
+
+
 def show_production_correction(user, selected):
 
     if not has_role(user, ["SUPER_ADMIN"]):
@@ -314,81 +379,30 @@ def show_production_correction(user, selected):
         use_container_width=True
     )
 
-    # ======================================
-    # LOAD CATEGORY LABELS
-    # ======================================
-
+    # Load eligible categories through the production service.
     try:
-
-        reject_names, loss_names = (
-            load_category_maps(user)
-        )
-
-    except Exception:
-
-        reject_names = {}
-        loss_names = {}
-
-        st.warning(
-            "Category names unavailable. "
-            "Use category IDs."
-        )
-
-    # ======================================
-    # PREPARE REJECT EDITOR
-    # ======================================
-
-    reject_columns = [
-        "reject_id",
-        "quantity_pcs",
-        "notes"
-    ]
-
-    reject_df = pd.DataFrame(
-        [
-            {
-                field: row.get(field, "")
-                for field in reject_columns
-            }
-            for row in snapshot["rejects"]
-        ],
-        columns=reject_columns
-    )
-
-    reject_df = reject_df.astype({
-        "reject_id": "string",
-        "quantity_pcs": "int64",
-        "notes": "string"
-    })
-
-    # ======================================
-    # PREPARE LOSS EDITOR
-    # ======================================
-
-    loss_columns = [
-        "ho_loss_id",
-        "loss_kind",
-        "duration_min",
-        "notes"
-    ]
-
-    loss_df = pd.DataFrame(
-        [
-            {
-                field: row.get(field, "")
-                for field in loss_columns
-            }
-            for row in snapshot["losses"]
-        ],
-        columns=loss_columns
-    )
-
-    loss_df = loss_df.astype({
-        "ho_loss_id": "string",
-        "loss_kind": "string",
-        "duration_min": "float64",
-        "notes": "string"
-    })
+        masters = load_production_masters(user)
+        reject_options = category_options(
+            get_reject_categories(masters, production["machine_id"]),
+            "reject_id", "reject_name")
+        planned_options = category_options(
+            get_loss_categories(masters, "PLANNED"), "loss_id", "ho_category")
+        unplanned_options = category_options(
+            get_loss_categories(masters, "UNPLANNED"), "loss_id", "ho_category")
+        if set(planned_options.values()) & set(unplanned_options.values()):
+            raise ValueError("Loss ID appears in both classifications.")
+        if any(row.get("loss_kind") not in ("PLANNED", "UNPLANNED") for row in snapshot["losses"]):
+            raise ValueError("Invalid historical loss classification.")
+        reject_df = category_frame(snapshot["rejects"], reject_options, "reject_id", "quantity_pcs")
+        planned_df = category_frame(
+            [row for row in snapshot["losses"] if row["loss_kind"] == "PLANNED"],
+            planned_options, "ho_loss_id", "duration_min")
+        unplanned_df = category_frame(
+            [row for row in snapshot["losses"] if row["loss_kind"] == "UNPLANNED"],
+            unplanned_options, "ho_loss_id", "duration_min")
+    except Exception as exc:
+        st.error(f"Correction categories unavailable: {exc}")
+        return
 
     # ======================================
     # CORRECTION FORM
@@ -426,121 +440,15 @@ def show_production_correction(user, selected):
                 step=1
             )
 
-        # ==================================
-        # REJECT DETAILS
-        # ==================================
-
         st.markdown("### Reject Details")
+        st.caption("Select a category for this machine. Add or remove rows as needed.")
+        edited_rejects = category_editor(reject_df, reject_options, "quantity_pcs", f"{form_key}_reject_dropdown")
 
-        st.caption(
-            "Add, edit or remove reject categories."
-        )
+        st.markdown("### Planned Losses")
+        edited_planned = category_editor(planned_df, planned_options, "duration_min", f"{form_key}_planned_dropdown")
 
-        with st.expander("Reject Category Reference"):
-
-            st.dataframe(
-                pd.DataFrame(
-                    [
-                        {
-                            "Reject ID": ident,
-                            "Category": name
-                        }
-                        for ident, name
-                        in sorted(reject_names.items())
-                    ],
-                    columns=["Reject ID", "Category"]
-                ),
-                hide_index=True
-            )
-
-        edited_rejects = st.data_editor(
-            reject_df,
-            num_rows="dynamic",
-            hide_index=True,
-            use_container_width=True,
-            column_config={
-                "reject_id":
-                    st.column_config.TextColumn(
-                        "Reject ID",
-                        required=True
-                    ),
-                "quantity_pcs":
-                    st.column_config.NumberColumn(
-                        "Quantity (pcs)",
-                        min_value=0,
-                        step=1,
-                        format="%d",
-                        required=True
-                    ),
-                "notes":
-                    st.column_config.TextColumn(
-                        "Notes"
-                    )
-            },
-            key=f"{form_key}_rejects"
-        )
-
-        # ==================================
-        # PRODUCTION LOSSES
-        # ==================================
-
-        st.markdown("### Production Losses")
-
-        st.caption(
-            "Add, edit or remove production losses."
-        )
-
-        with st.expander("Loss Category Reference"):
-
-            st.dataframe(
-                pd.DataFrame(
-                    [
-                        {
-                            "Loss ID": ident,
-                            "Category": name
-                        }
-                        for ident, name
-                        in sorted(loss_names.items())
-                    ],
-                    columns=["Loss ID", "Category"]
-                ),
-                hide_index=True
-            )
-
-        edited_losses = st.data_editor(
-            loss_df,
-            num_rows="dynamic",
-            hide_index=True,
-            use_container_width=True,
-            column_config={
-                "ho_loss_id":
-                    st.column_config.TextColumn(
-                        "HO Loss ID",
-                        required=True
-                    ),
-                "loss_kind":
-                    st.column_config.SelectboxColumn(
-                        "Loss Kind",
-                        options=[
-                            "PLANNED",
-                            "UNPLANNED"
-                        ],
-                        required=True
-                    ),
-                "duration_min":
-                    st.column_config.NumberColumn(
-                        "Duration (min)",
-                        min_value=0.0,
-                        step=0.5,
-                        required=True
-                    ),
-                "notes":
-                    st.column_config.TextColumn(
-                        "Notes"
-                    )
-            },
-            key=f"{form_key}_losses"
-        )
+        st.markdown("### Unplanned Losses")
+        edited_unplanned = category_editor(unplanned_df, unplanned_options, "duration_min", f"{form_key}_unplanned_dropdown")
 
         # ==================================
         # CORRECTION REASON
@@ -570,22 +478,9 @@ def show_production_correction(user, selected):
 
         try:
 
-            reject_records = (
-                edited_rejects.astype(object)
-                .where(pd.notna(edited_rejects), None)
-                .to_dict("records")
-            )
-
-            loss_records = (
-                edited_losses.astype(object)
-                .where(pd.notna(edited_losses), None)
-                .to_dict("records")
-            )
-
-            for row in reject_records + loss_records:
-
-                if row.get("notes") is None:
-                    row["notes"] = ""
+            reject_records = normalize_categories(edited_rejects, reject_options, "reject_id", "quantity_pcs")
+            loss_records = normalize_categories(edited_planned, planned_options, "ho_loss_id", "duration_min", "PLANNED")
+            loss_records += normalize_categories(edited_unplanned, unplanned_options, "ho_loss_id", "duration_min", "UNPLANNED")
 
             preview = prepare_production_correction(
                 user=user,
