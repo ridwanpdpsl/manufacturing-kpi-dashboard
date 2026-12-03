@@ -11,7 +11,7 @@ from uuid import uuid4
 from database import (
     get_worksheet,
     get_correction_headers,
-    read_correction_rows,
+    read_correction_batch,
     correction_signature
 )
 
@@ -64,20 +64,10 @@ def load_correction_source(user, record_id):
 
     records = {}
 
-    for sheet_name, fields in headers.items():
-
-        worksheet = get_worksheet(sheet_name)
-
-        rows = read_correction_rows(
-            worksheet,
-            fields
-        )
-
+    for sheet_name, rows in read_correction_batch(headers).items():
         records[sheet_name] = [
             row for _, row in rows
-            if str(
-                row.get("record_id", "")
-            ).strip() == record_id
+            if str(row.get("record_id", "")).strip() == record_id
         ]
 
     if len(records["PRODUCTION_LOG"]) != 1:
