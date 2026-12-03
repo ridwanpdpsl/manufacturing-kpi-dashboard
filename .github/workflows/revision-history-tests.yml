@@ -1,0 +1,27 @@
+name: Revision History Tests
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - audit_service.py
+      - revision_history_service.py
+      - test_revision_history_service.py
+      - .github/workflows/revision-history-tests.yml
+  pull_request:
+    paths:
+      - audit_service.py
+      - revision_history_service.py
+      - test_revision_history_service.py
+      - .github/workflows/revision-history-tests.yml
+permissions:
+  contents: read
+jobs:
+  revision-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest -v test_revision_history_service
