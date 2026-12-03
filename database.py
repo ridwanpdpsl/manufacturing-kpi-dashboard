@@ -1,5 +1,8 @@
 
 import json
+import time
+import random
+from gspread.utils import numericise_all
 import streamlit as st
 import gspread
 
@@ -33,21 +36,81 @@ def connect_database():
     return client.open_by_key(spreadsheet_id)
 
 
+def retry_read(operation):
+    # Retry reads only: never automatically replay a write.
+    for attempt in range(4):
+        try:
+            return operation()
+        except gspread.exceptions.APIError as exc:
+            if exc.response.status_code != 429 or attempt == 3:
+                raise
+            time.sleep(min(32, 2 ** attempt * 4 + random.random()))
+
+
+@st.cache_resource(ttl=60, show_spinner=False)
+def worksheet_index():
+    return {ws.title: ws for ws in retry_read(
+        lambda: connect_database().worksheets()
+    )}
+
+
 def get_worksheet(sheet_name):
+    sheets = worksheet_index()
+    if sheet_name not in sheets:
+        worksheet_index.clear()
+        sheets = worksheet_index()
+    if sheet_name not in sheets:
+        raise ValueError(f"Worksheet not found: {sheet_name}")
+    return sheets[sheet_name]
 
-    database = connect_database()
 
-    return database.worksheet(sheet_name)
+def read_sheet_values(sheet_names):
+    names = tuple(sheet_names)
+    if not names or len(set(names)) != len(names):
+        raise ValueError("Invalid sheet list.")
+    ranges = ["'" + name.replace("'", "''") + "'" for name in names]
+    response = retry_read(lambda: connect_database().values_batch_get(
+        ranges, params={"valueRenderOption": "UNFORMATTED_VALUE"}
+    ))
+    values = response.get("valueRanges", [])
+    if len(values) != len(names):
+        raise ValueError("Incomplete batch response.")
+    return {name: item.get("values", []) for name, item in zip(names, values)}
+
+
+def values_to_records(values, sheet_name):
+    if not values:
+        return []
+    headers = values[0]
+    if len(set(headers)) != len(headers) or any(not h for h in headers):
+        raise ValueError(f"Invalid headers in {sheet_name}")
+    records = []
+    for row in values[1:]:
+        if len(row) > len(headers):
+            raise ValueError(f"Unexpected columns in {sheet_name}")
+        padded = row + [""] * (len(headers) - len(row))
+        records.append(dict(zip(headers, numericise_all(padded))))
+    return records
+
+
+def read_master_batch_fresh(sheet_names):
+    return {name: values_to_records(values, name)
+            for name, values in read_sheet_values(sheet_names).items()}
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def read_master_batch(sheet_names):
+    return read_master_batch_fresh(sheet_names)
 
 
 @st.cache_data(ttl=30, show_spinner=False)
 def read_master_data(sheet_name):
+    return read_master_batch_fresh((sheet_name,))[sheet_name]
 
-    worksheet = get_worksheet(sheet_name)
 
-    return worksheet.get_all_records(
-        value_render_option="UNFORMATTED_VALUE"
-    )
+def clear_database_cache():
+    read_master_data.clear()
+    read_master_batch.clear()
 
 
 def check_connection():
@@ -208,7 +271,7 @@ def save_production_batch(
 
     for sheet_name, headers in expected_headers.items():
 
-        worksheet = database.worksheet(sheet_name)
+        worksheet = get_worksheet(sheet_name)
 
         actual_headers = worksheet.row_values(1)
 
@@ -350,6 +413,7 @@ def save_production_batch(
         "requests": requests
     })
 
+    clear_database_cache()
     return record_id
 
 # ==========================================
@@ -445,33 +509,28 @@ def correction_row_data(record, headers):
     return {"values": cells}
 
 
-def read_correction_rows(worksheet, headers):
-
-    values = worksheet.get_all_values(
-        value_render_option="UNFORMATTED_VALUE"
-    )
-
+def parse_correction_rows(values, headers, sheet_name):
     if not values or values[0] != headers:
-
-        raise ValueError(
-            f"Invalid headers in {worksheet.title}"
-        )
-
+        raise ValueError(f"Invalid headers in {sheet_name}")
     records = []
-
-    for row_index, values_row in enumerate(
-        values[1:], start=1
-    ):
-
-        padded = (
-            values_row + [""] * len(headers)
-        )[:len(headers)]
-
-        record = dict(zip(headers, padded))
-
-        records.append((row_index, record))
-
+    for index, row in enumerate(values[1:], start=1):
+        if len(row) > len(headers):
+            raise ValueError(f"Unexpected columns in {sheet_name}")
+        padded = row + [""] * (len(headers) - len(row))
+        records.append((index, dict(zip(headers, padded))))
     return records
+
+
+def read_correction_rows(worksheet, headers):
+    values = retry_read(lambda: worksheet.get_all_values(
+        value_render_option="UNFORMATTED_VALUE"))
+    return parse_correction_rows(values, headers, worksheet.title)
+
+
+def read_correction_batch(headers):
+    values = read_sheet_values(tuple(headers))
+    return {name: parse_correction_rows(values[name], fields, name)
+            for name, fields in headers.items()}
 
 
 def correction_signature(records, headers):
@@ -544,7 +603,7 @@ def correct_production_batch(
 
     for sheet_name, fields in headers.items():
 
-        worksheet = database.worksheet(sheet_name)
+        worksheet = get_worksheet(sheet_name)
 
         worksheets[sheet_name] = worksheet
 
@@ -902,6 +961,6 @@ def correct_production_batch(
 
     # Clear cached database records
 
-    read_master_data.clear()
+    clear_database_cache()
 
     return record_id
