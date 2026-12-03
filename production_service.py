@@ -8,6 +8,8 @@ from uuid import uuid4
 
 from database import (
     read_master_data,
+    read_master_batch,
+    read_master_batch_fresh,
     get_worksheet,
     save_production_batch
 )
@@ -58,62 +60,11 @@ def load_production_masters(user, fresh=False):
         "losses": "MASTER_LOSSES"
     }
 
-    masters = {}
-
-    for key, sheet_name in sheet_names.items():
-
-        if fresh:
-
-            rows = get_worksheet(
-                sheet_name
-            ).get_all_records(
-                value_render_option="UNFORMATTED_VALUE"
-            )
-
-        else:
-
-            rows = read_master_data(sheet_name)
-
-        masters[key] = [
-            row for row in rows
-            if is_valid_status(row)
-        ]
-
-    return masters
-
-
-    require_production_access(user)
-
-    sheet_names = {
-        "machines": "MASTER_MACHINE",
-        "products": "MASTER_PRODUCT",
-        "standards": "MASTER_STANDARD",
-        "rejects": "MASTER_REJECT",
-        "losses": "MASTER_LOSSES"
-    }
-
-    masters = {}
-
-    for key, sheet_name in sheet_names.items():
-
-        if fresh:
-
-            rows = get_worksheet(
-                sheet_name
-            ).get_all_records(
-                value_render_option="UNFORMATTED_VALUE"
-            )
-
-        else:
-
-            rows = read_master_data(sheet_name)
-
-        masters[key] = [
-            row for row in rows
-            if is_valid_status(row)
-        ]
-
-    return masters
+    names = tuple(sheet_names.values())
+    data = (read_master_batch_fresh(names) if fresh
+            else read_master_batch(names))
+    return {key: [row for row in data[name] if is_valid_status(row)]
+            for key, name in sheet_names.items()}
 
 
 def get_machine_standards(masters, machine_id):
